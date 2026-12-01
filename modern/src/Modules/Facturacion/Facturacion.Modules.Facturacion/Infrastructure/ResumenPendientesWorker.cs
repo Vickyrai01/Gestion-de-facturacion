@@ -48,10 +48,17 @@ internal sealed class ResumenPendientesWorker(
 
     internal async Task<int> RegistrarResumenUnaVezAsync(CancellationToken cancellationToken = default)
     {
+        using var logScope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["Operacion"] = "ResumenPendientesWorker",
+            ["EjecucionId"] = Guid.NewGuid().ToString("N")
+        });
+
+        logger.LogDebug("Iniciando consulta de facturas pendientes");
         try
         {
-            using var scope = scopeFactory.CreateScope();
-            var servicio = scope.ServiceProvider.GetRequiredService<IServicioFacturacion>();
+            using var diScope = scopeFactory.CreateScope();
+            var servicio = diScope.ServiceProvider.GetRequiredService<IServicioFacturacion>();
             var pendientes = await servicio.ContarPendientesAsync(cancellationToken);
 
             logger.LogInformation("Facturas pendientes: {CantidadPendientes}", pendientes);
@@ -59,7 +66,7 @@ internal sealed class ResumenPendientesWorker(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError("Error de procesamiento en ResumenPendientesWorker: {TipoError}", ex.GetType().Name);
+            logger.LogError(ex, "Error técnico en ResumenPendientesWorker");
             return -1;
         }
     }

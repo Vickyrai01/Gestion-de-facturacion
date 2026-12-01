@@ -3,6 +3,7 @@ using Facturacion.BuildingBlocks.Resultados;
 using Facturacion.Modules.Clientes.Contracts;
 using Facturacion.Modules.Facturacion.Domain;
 using Facturacion.Modules.Productos.Contracts;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Facturacion.Modules.Facturacion.Application;
@@ -107,13 +108,19 @@ internal sealed class ServicioFacturacion(
     IConsultaClientes consultaClientes,
     IConsultaProductos consultaProductos,
     IReloj reloj,
-    IOptions<OpcionesFacturacion> opciones) : IServicioFacturacion
+    IOptions<OpcionesFacturacion> opciones,
+    ILogger<ServicioFacturacion> logger) : IServicioFacturacion
 {
     public async Task<Result<IReadOnlyList<FacturaResumenDto>>> ConsultarAsync(
         int? clienteId = null,
         string? estado = null,
         CancellationToken cancellationToken = default)
     {
+        logger.LogDebug(
+            "Consultando facturas con ClienteId {ClienteId} y Estado {Estado}",
+            clienteId,
+            estado);
+
         string? estadoNormalizado = null;
         if (!string.IsNullOrWhiteSpace(estado))
         {
@@ -171,6 +178,13 @@ internal sealed class ServicioFacturacion(
         CrearFacturaComando comando,
         CancellationToken cancellationToken = default)
     {
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["Operacion"] = "CrearFactura",
+            ["ClienteId"] = comando.ClienteId
+        });
+
+        logger.LogDebug("Validando solicitud de creación de factura");
         var tasa = comando.TasaImpuestos ?? opciones.Value.TasaImpuestos;
         var validacionPreliminar = Factura.ValidarSolicitud(comando.ClienteId, comando.Lineas, tasa);
         if (validacionPreliminar.EsFallo)
@@ -212,6 +226,19 @@ internal sealed class ServicioFacturacion(
                     tasa).Valor),
             cancellationToken);
 
+        using (logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["FacturaId"] = facturaCreada.Id,
+            ["Estado"] = facturaCreada.Estado
+        }))
+        {
+            logger.LogInformation(
+                "Factura {FacturaId} creada por ClienteId {ClienteId} con Total {Total}",
+                facturaCreada.Id,
+                facturaCreada.ClienteId,
+                facturaCreada.Total);
+        }
+
         return await ArmarDetalleDtoAsync(facturaCreada, cancellationToken, productos);
     }
 
@@ -219,15 +246,26 @@ internal sealed class ServicioFacturacion(
         int id,
         CancellationToken cancellationToken = default)
     {
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["Operacion"] = "EmitirFactura",
+            ["FacturaId"] = id
+        });
+
+        logger.LogDebug("Validando emisión de factura {FacturaId}", id);
         var factura = await repositorioFacturas.ObtenerPorIdAsync(id, cancellationToken);
         if (factura is null)
             return ErroresFactura.NoEncontrada(id);
 
         var transicion = factura.Emitir();
         if (transicion.EsFallo)
+        {
+            logger.EmisionRechazada(id, factura.Estado);
             return transicion.Error;
+        }
 
         await repositorioFacturas.GuardarCambiosAsync(cancellationToken);
+        logger.FacturaEmitida(factura.Id, factura.Total);
         return await ArmarDetalleDtoAsync(factura, cancellationToken);
     }
 
@@ -235,15 +273,29 @@ internal sealed class ServicioFacturacion(
         int id,
         CancellationToken cancellationToken = default)
     {
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["Operacion"] = "AnularFactura",
+            ["FacturaId"] = id
+        });
+
+        logger.LogDebug("Validando anulación de factura {FacturaId}", id);
         var factura = await repositorioFacturas.ObtenerPorIdAsync(id, cancellationToken);
         if (factura is null)
             return ErroresFactura.NoEncontrada(id);
 
         var transicion = factura.Anular();
         if (transicion.EsFallo)
+        {
+            logger.LogWarning(
+                "Intento rechazado de anular factura {FacturaId} en estado {Estado}",
+                id,
+                factura.Estado);
             return transicion.Error;
+        }
 
         await repositorioFacturas.GuardarCambiosAsync(cancellationToken);
+        logger.FacturaAnulada(factura.Id, factura.Total);
         return await ArmarDetalleDtoAsync(factura, cancellationToken);
     }
 

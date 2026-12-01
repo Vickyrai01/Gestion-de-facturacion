@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Security.Claims;
 using Facturacion.BuildingBlocks.Aplicacion;
 using Facturacion.BuildingBlocks.Infrastructure;
 using Facturacion.BuildingBlocks.Infrastructure.Persistencia;
@@ -7,8 +9,15 @@ using Facturacion.Modules.Productos;
 using Facturacion.Modules.Usuarios;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((context, services, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .ReadFrom.Services(services)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Application", "Facturacion"));
 
 // 1. Servicios transversales del kernel compartido
 builder.Services.AddSingleton<IReloj, RelojSistema>();
@@ -38,8 +47,18 @@ app.UseExceptionHandler(exceptionApp =>
     exceptionApp.Run(async context =>
     {
         var error = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("Facturacion.Api.ErrorHandler");
+        var traceId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+
         if (error is ConflictoDePersistenciaException conflicto)
         {
+            logger.LogWarning(
+                conflicto,
+                "Conflicto de persistencia en {Metodo} {Ruta} con TraceId {TraceId}",
+                context.Request.Method,
+                context.Request.Path,
+                traceId);
             context.Response.StatusCode = StatusCodes.Status409Conflict;
             await context.Response.WriteAsJsonAsync(new ProblemDetails
             {
@@ -50,6 +69,12 @@ app.UseExceptionHandler(exceptionApp =>
             return;
         }
 
+        logger.LogError(
+            error,
+            "Falla técnica en {Metodo} {Ruta} con TraceId {TraceId}",
+            context.Request.Method,
+            context.Request.Path,
+            traceId);
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
         await context.Response.WriteAsJsonAsync(new ProblemDetails
         {
@@ -79,6 +104,23 @@ app.UseSwaggerUI(options =>
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.Use(async (context, next) =>
+{
+    var traceId = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+    var usuarioId = context.User.FindFirstValue("sub") ?? "anonymous";
+    var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("Facturacion.Api.RequestContext");
+
+    using (logger.BeginScope(new Dictionary<string, object?>
+    {
+        ["TraceId"] = traceId,
+        ["UsuarioId"] = usuarioId
+    }))
+    {
+        await next();
+    }
+});
+
 app.MapGet("/", () => Results.Ok(new
 {
     sistema = "Sistema de Gestión de Facturación",
@@ -88,6 +130,14 @@ app.MapGet("/", () => Results.Ok(new
     persistencia = proveedorPersistencia,
     documentacion = "/swagger"
 })).AllowAnonymous();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapGet("/demo/logging/error", () =>
+        Task.FromException<IResult>(
+            new InvalidOperationException("Falla técnica controlada para la demo de logging.")))
+        .AllowAnonymous();
+}
 
 app.MapControllers();
 

@@ -61,3 +61,7 @@ Accept: application/x-ndjson
 GET {{Host}}/api/facturas/pendientes
 Authorization: Bearer {{Token}}
 
+### 12. Falla técnica controlada (sólo Development)
+# La respuesta es 500 genérica; observar el evento Error JSON en la consola.
+GET {{Host}}/demo/logging/error
+

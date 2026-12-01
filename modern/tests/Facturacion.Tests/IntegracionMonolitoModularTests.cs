@@ -38,6 +38,11 @@ public sealed class IntegracionMonolitoModularTests : IClassFixture<WebApplicati
         var sinToken = await client.GetAsync("/api/clientes", ct);
         Assert.Equal(HttpStatusCode.Unauthorized, sinToken.StatusCode);
 
+        // Falla técnica controlada de Development: la respuesta es genérica,
+        // mientras la excepción completa queda en el evento Error del handler.
+        var fallaTecnica = await client.GetAsync("/demo/logging/error", ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, fallaTecnica.StatusCode);
+
         // 2. Login con cuenta ADMIN demo
         var loginResp = await client.PostAsJsonAsync(
             "/api/auth/login",

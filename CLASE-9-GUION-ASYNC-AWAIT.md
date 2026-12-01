@@ -161,3 +161,237 @@ Crear un worktree temporal desde `clase-9-async-inicio`, copiar los archivos com
 - `RequestAborted` solicita cancelación cooperativa; el proveedor puede tener limitaciones y no se promete abortar SQL instantáneamente.
 - `ConfigureAwait(false)` no se agrega mecánicamente en código ASP.NET Core.
 - `Task.WhenAll` sirve para I/O independiente; no habilita concurrencia sobre el mismo `DbContext`.
+Las rutas abreviadas son relativas a `modern/src/Modules/Facturacion/Facturacion.Modules.Facturacion/`.
+
+## Libreto literal de copiado
+
+La regla de la clase es: se copia el archivo moderno completo desde la rama
+terminada hacia la misma ruta de la rama inicial. No se copian fragmentos y no
+se escribe código en vivo.
+
+Antes de comenzar, tener dos ventanas del editor abiertas:
+
+1. Ventana izquierda: checkout de `clase-9-async-inicio`.
+2. Ventana derecha: checkout de `clase-9-async-await`.
+
+En cada bloque:
+
+1. Abrir en la izquierda el archivo legacy y mostrar el método síncrono real.
+2. Abrir en la derecha el archivo moderno terminado.
+3. Copiar el archivo completo, desde la primera línea hasta la última.
+4. Reemplazar en la izquierda el archivo de la misma ruta.
+5. Guardar y señalar los cambios técnicos.
+6. Compilar sólo en los checkpoints; no ejecutar Git ni cambiar de rama durante
+   el pegado.
+
+### Copiado 1 — Contrato de persistencia
+
+**Origen:** rama `clase-9-async-await`.
+
+**Copiar completo:**
+
+`modern/src/Modules/Facturacion/Facturacion.Modules.Facturacion/Domain/IRepositorioFacturas.cs`
+
+**Pegar en:** la misma ruta de `clase-9-async-inicio`.
+
+**Abrir antes:** `legacy/FacturacionLegacy.Datos/FacturacionOperaciones.cs`,
+métodos `Crear`, `Consultar`, `Obtener` y `ContarPendientes`.
+
+**Señalar después:** `Task<Factura?> ObtenerPorIdAsync`,
+`Task<IReadOnlyList<Factura>> ConsultarAsync`,
+`Task<int> ContarPendientesAsync`, `GuardarCambiosAsync` y
+`IAsyncEnumerable<FacturaExportacionDto> ExportarAsync`.
+
+**Decir:** “Cambiar el nombre a Async no crea asincronía. El consumidor debe
+esperar el `Task` y la implementación debe llamar una API que realmente
+espere I/O. `Task<T>` representa una operación que producirá un valor;
+`Task` representa una operación que sólo debe terminar.”
+
+No compilar todavía si todavía falta la implementación. El contrato declara
+consumidores que el archivo anterior no conoce.
+
+### Copiado 2 — Persistencia EF Core
+
+**Origen:** rama `clase-9-async-await`.
+
+**Copiar completo:**
+
+`modern/src/Modules/Facturacion/Facturacion.Modules.Facturacion/Infrastructure/PersistenciaFacturas.cs`
+
+**Pegar en:** la misma ruta de `clase-9-async-inicio`.
+
+**Abrir antes:** las llamadas EF6 de `FacturacionOperaciones.Crear`:
+`BeginTransaction`, `Any`, `Where`, `ToDictionary`, `SqlQuery`,
+`Add`, `SaveChanges` y `Commit`.
+
+**Mostrar esta tabla:**
+
+| EF6 síncrono | EF Core async | Espera |
+|---|---|---|
+| `SingleOrDefault()` | `SingleOrDefaultAsync(token)` | Lectura de una factura. |
+| `ToList()` | `ToListAsync(token)` | Materialización. |
+| `Count()` | `CountAsync(token)` | Conteo en la base. |
+| `BeginTransaction()` | `BeginTransactionAsync(token)` | Apertura de transacción. |
+| `SaveChanges()` | `SaveChangesAsync(token)` | Escritura. |
+| `Commit()` | `CommitAsync(token)` | Confirmación. |
+
+**Decir:** “El `await` no transforma una consulta síncrona en asíncrona. La
+operación deja de bloquear cuando el proveedor ofrece la API async y toda la
+cadena la espera. `AsNoTracking` optimiza lectura; no es asincronía.”
+
+**Decir sobre la transacción:** “El correlativo, la cabecera y los detalles
+son una sola unidad. No paralelizamos escrituras sobre el mismo contexto. Si
+la cancelación llega antes del commit, la transacción puede abortarse; si el
+commit ya terminó, cancelar no lo deshace.”
+
+**Checkpoint:** copiar primero contrato y después persistencia; ejecutar
+`dotnet build modern/Facturacion.Modern.slnx`. La compilación debe pasar
+antes de continuar con el servicio.
+
+### Copiado 3 — Servicio de aplicación
+
+**Origen:** rama `clase-9-async-await`.
+
+**Copiar completo:**
+
+`modern/src/Modules/Facturacion/Facturacion.Modules.Facturacion/Application/ServicioFacturacion.cs`
+
+**Pegar en:** la misma ruta de `clase-9-async-inicio`.
+
+**Abrir antes:** `FacturasController.cs` legacy, métodos `Index`, `Create`,
+`Emitir`, `Anular`, `Reportes` y `PrepararFormulario`.
+
+**Recorrer después de pegar:**
+
+1. `ConsultarAsync`: valida filtros, espera la consulta y arma DTOs.
+2. `ObtenerPorIdAsync`: espera factura y completa el detalle.
+3. `CrearAsync`: valida en memoria, consulta dependencias, calcula y consume
+   el correlativo sólo después de validar.
+4. `EmitirAsync` y `AnularAsync`: espera lectura, ejecuta transición
+   síncrona de dominio y espera guardado.
+5. `ReportePorEstadoAsync` y `ContarPendientesAsync`: devuelven el Task
+   directamente porque no tienen recursos locales ni manejo especial.
+6. `ObtenerCatalogoFormularioAsync`: inicia Clientes y Productos antes de
+   esperar ambas.
+7. `ExportarAsync`: mantiene la enumeración diferida hasta el controller.
+
+**Teoría para decir:** “Una función `async Task<T>` es una máquina de estados.
+Ejecuta hasta un `await` incompleto, guarda el estado y devuelve un
+`Task<T>`. El hilo queda disponible mientras espera I/O. Cuando termina,
+continúa y produce `T`. Si la tarea ya terminó, puede continuar sin
+suspenderse: async no significa cambiar de hilo.”
+
+**Mostrar como anti-ejemplos, sin pegarlos:**
+
+```csharp
+var resultado = tarea.Result; // bloquea
+tarea.Wait();                 // bloquea
+Task.Run(() => consultaSíncrona()); // mueve el bloqueo, no lo elimina
+```
+
+“Bloquear puede agotar hilos bajo carga. `Task.Run` no convierte una consulta
+EF síncrona en I/O asíncrono. Tampoco convertimos cálculos de impuestos,
+validaciones o mapeos en async.”
+
+### Copiado 4 — Controller y streaming
+
+**Origen:** rama `clase-9-async-await`.
+
+**Copiar completo:**
+
+`modern/src/Modules/Facturacion/Facturacion.Modules.Facturacion/Presentation/FacturasController.cs`
+
+**Pegar en:** la misma ruta de `clase-9-async-inicio`.
+
+**Abrir antes:** el controller legacy y señalar `db` creado directamente,
+`PrepararFormulario`, `Reportes` materializado y captura de
+`ArgumentException`.
+
+**Señalar después:** `CancellationToken`, `RequestAborted`,
+`Task.WhenAll`, `Response.ContentType`, `await foreach`,
+`WithCancellation`, `SerializeAsync` y `FlushAsync`.
+
+**Decir:** “El controller traduce HTTP y delega. El token tiene que atravesar
+controller, servicio, contrato, repositorio y EF; si una capa lo pierde,
+cancelar el request ya no alcanza la consulta.”
+
+“Primero validamos filtros. Después de escribir la primera línea, los headers
+ya fueron enviados y no podemos reemplazar la respuesta por otro
+`ProblemDetails`. Por eso el exportador no materializa todo ni hace consultas
+N+1 mientras el lector está abierto.”
+
+### Copiado 5 — HTTP y pruebas
+
+**Origen:** rama `clase-9-async-await`.
+
+Copiar completo y pegar en la misma ruta de la rama inicial:
+
+`modern/src/Facturacion.Api/Facturacion.Api.http`
+
+Después copiar completo:
+
+`modern/tests/Facturacion.Tests/IntegracionMonolitoModularTests.cs`
+
+No ejecutar Git durante la clase. Ejecutar restore, build y test sólo cuando
+terminó el pegado.
+
+## Teoría ampliada para estudiar
+
+### I/O, CPU y ThreadPool
+
+Una consulta SQL es espera de un recurso externo. Async permite que el hilo
+atienda otra petición mientras la base procesa la solicitud. No crea capacidad
+infinita, no garantiza “diez veces más usuarios” y no promete una mejora fija:
+influyen red, base, pool de conexiones, tamaño de respuesta y CPU.
+
+Cálculos de impuestos, validaciones, normalización, mapeos y trabajo sobre
+colecciones ya materializadas son CPU o memoria local. Agregar async no los
+hace más eficientes.
+
+### Async all the way
+
+El camino correcto es:
+
+`Controller async` → `Servicio async` → `Contrato async` →
+`Repositorio async` → `EF Core async`.
+
+Si una capa usa `.Result` o `.Wait()`, la cadena vuelve a bloquear. Si usa
+`Task.FromResult` para fingir una consulta, el tipo parece correcto pero el
+I/O sigue siendo síncrono. En este proyecto `Task.FromResult` sólo aparece en
+el callback legítimo que construye el agregado en memoria después del
+correlativo.
+
+### CancellationToken
+
+Cancelar es una solicitud cooperativa, no matar un hilo. `RequestAborted`
+se propaga a EF y el proveedor decide sus límites. No prometas abortar SQL
+instantáneamente ni revertir un commit terminado. Una prueba controlada debe
+usar sincronización explícita, no depender de acertar milisegundos.
+
+### Task.WhenAll
+
+Coordina tareas independientes y solapa esperas. No garantiza dos hilos, no
+hace thread-safe a un `DbContext` y no debe usarse para paralelizar escrituras.
+Aquí es seguro porque Clientes y Productos tienen contextos distintos.
+
+### IAsyncEnumerable
+
+`IEnumerable<T>` avanza sincrónicamente; `IAsyncEnumerable<T>` permite que
+cada avance espere I/O. `yield return` evita cargar toda la colección.
+`await foreach` consume cada elemento y `EnumeratorCancellation` propaga el
+token. El streaming deja de ser streaming si antes se ejecuta
+`ToListAsync`.
+
+### Transacciones y lifetime
+
+El `DbContext` es una unidad de trabajo y no recibe operaciones concurrentes.
+El catálogo puede leer en paralelo porque usa dos contextos. Crear una factura
+mantiene las operaciones seriales dentro de una transacción para conservar
+correlativo, cabecera, detalles y atomicidad.
+
+### ConfigureAwait y ValueTask
+
+No agregues `ConfigureAwait(false)` mecánicamente en ASP.NET Core. Explicá
+`ValueTask<T>` como una optimización para APIs que completan frecuentemente
+sincrónicas, pero aclarando que introduce reglas de consumo y no se justifica
+agregar una caché artificial para esta clase.

@@ -107,6 +107,17 @@ public sealed class IntegracionMonolitoModularTests : IClassFixture<WebApplicati
         var reportes = await client.GetFromJsonAsync<List<ResumenEstadoFacturas>>("/api/facturas/reportes", ct);
         Assert.NotNull(reportes);
         Assert.NotEmpty(reportes!);
+
+        var exportacion = await client.GetAsync("/api/facturas/exportar.ndjson?estado=EMITIDA", ct);
+        Assert.Equal(HttpStatusCode.OK, exportacion.StatusCode);
+        Assert.Equal("application/x-ndjson", exportacion.Content.Headers.ContentType?.MediaType);
+        var lineas = (await exportacion.Content.ReadAsStringAsync(ct))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.NotEmpty(lineas);
+        Assert.All(lineas, linea => Assert.Contains("\"Estado\":\"EMITIDA\"", linea));
+
+        var estadoInvalido = await client.GetAsync("/api/facturas/exportar.ndjson?estado=NO_EXISTE", ct);
+        Assert.Equal(HttpStatusCode.BadRequest, estadoInvalido.StatusCode);
     }
 
     [Fact]

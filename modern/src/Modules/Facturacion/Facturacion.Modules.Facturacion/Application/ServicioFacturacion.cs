@@ -95,6 +95,11 @@ public interface IServicioFacturacion
 
     Task<CatalogoFacturacionDto> ObtenerCatalogoFormularioAsync(
         CancellationToken cancellationToken = default);
+
+    IAsyncEnumerable<FacturaExportacionDto> ExportarAsync(
+        int? clienteId = null,
+        string? estado = null,
+        CancellationToken cancellationToken = default);
 }
 
 internal sealed class ServicioFacturacion(
@@ -253,14 +258,24 @@ internal sealed class ServicioFacturacion(
     public async Task<CatalogoFacturacionDto> ObtenerCatalogoFormularioAsync(
         CancellationToken cancellationToken = default)
     {
-        var clientes = await consultaClientes.ListarActivosAsync(cancellationToken);
-        var productos = await consultaProductos.ListarActivosAsync(cancellationToken);
+        // Son DbContext independientes: ambas lecturas pueden estar en vuelo.
+        // No hacer esto si ambos contratos compartieran la misma instancia.
+        var clientesTask = consultaClientes.ListarActivosAsync(cancellationToken);
+        var productosTask = consultaProductos.ListarActivosAsync(cancellationToken);
+        await Task.WhenAll(clientesTask, productosTask);
+
         return new CatalogoFacturacionDto(
             opciones.Value.TasaImpuestos,
-            clientes,
-            productos,
+            await clientesTask,
+            await productosTask,
             EstadosFactura.Todos);
     }
+
+    public IAsyncEnumerable<FacturaExportacionDto> ExportarAsync(
+        int? clienteId = null,
+        string? estado = null,
+        CancellationToken cancellationToken = default) =>
+        repositorioFacturas.ExportarAsync(clienteId, estado, cancellationToken);
 
     private async Task<FacturaDetalleDto> ArmarDetalleDtoAsync(
         Factura factura,

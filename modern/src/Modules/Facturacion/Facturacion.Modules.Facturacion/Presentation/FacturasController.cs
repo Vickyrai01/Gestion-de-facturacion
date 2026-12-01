@@ -3,7 +3,9 @@ using Facturacion.BuildingBlocks.Seguridad;
 using Facturacion.Modules.Facturacion.Application;
 using Facturacion.Modules.Facturacion.Domain;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 
 namespace Facturacion.Modules.Facturacion.Presentation;
 
@@ -111,5 +113,39 @@ public sealed class FacturasController(IServicioFacturacion servicio) : Controll
     [HttpGet("pendientes")]
     public async Task<ActionResult<object>> ContarPendientes(CancellationToken cancellationToken) =>
         Ok(new { cantidad = await servicio.ContarPendientesAsync(cancellationToken) });
+
+    /// <summary>
+    /// Exporta una proyección mínima, una factura por línea, sin materializar
+    /// toda la consulta en memoria. El listado JSON existente no cambia.
+    /// </summary>
+    [HttpGet("exportar.ndjson")]
+    public async Task ExportarNdjson(
+        [FromQuery] int? clienteId,
+        [FromQuery] string? estado,
+        CancellationToken cancellationToken)
+    {
+        var estadoNormalizado = string.IsNullOrWhiteSpace(estado)
+            ? null
+            : EstadosFactura.Normalizar(estado);
+
+        if (!string.IsNullOrWhiteSpace(estado) && estadoNormalizado is null)
+        {
+            Response.StatusCode = StatusCodes.Status400BadRequest;
+            await Response.WriteAsJsonAsync(
+                new ProblemDetails { Status = 400, Title = "Estado inválido." },
+                cancellationToken);
+            return;
+        }
+
+        Response.ContentType = "application/x-ndjson; charset=utf-8";
+        await foreach (var resumen in servicio
+            .ExportarAsync(clienteId, estadoNormalizado, cancellationToken)
+            .WithCancellation(cancellationToken))
+        {
+            await JsonSerializer.SerializeAsync(Response.Body, resumen, cancellationToken: cancellationToken);
+            await Response.Body.WriteAsync("\n"u8.ToArray(), cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+    }
 }
 

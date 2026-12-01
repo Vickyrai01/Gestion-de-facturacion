@@ -6,6 +6,21 @@ namespace Facturacion.Modules.Facturacion.Domain;
 public sealed record ResumenEstadoFacturas(string Estado, int Cantidad, decimal Total);
 
 /// <summary>
+/// Proyección mínima para la exportación NDJSON. No incluye nombres de otros
+/// módulos: así el lector de Facturas no necesita abrir otro DbContext durante
+/// la enumeración y se evita N+1 y la materialización completa.
+/// </summary>
+public sealed record FacturaExportacionDto(
+    int Id,
+    string Numero,
+    int ClienteId,
+    DateTime FechaEmision,
+    string Estado,
+    decimal Subtotal,
+    decimal Impuestos,
+    decimal Total);
+
+/// <summary>
 /// Puerto de persistencia del agregado <see cref="Factura"/>.
 /// </summary>
 public interface IRepositorioFacturas
@@ -27,6 +42,11 @@ public interface IRepositorioFacturas
     Task<int> ContarPendientesAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<ResumenEstadoFacturas>> ObtenerResumenPorEstadoAsync(
+        CancellationToken cancellationToken = default);
+
+    IAsyncEnumerable<FacturaExportacionDto> ExportarAsync(
+        int? clienteId = null,
+        string? estado = null,
         CancellationToken cancellationToken = default);
 
     Task GuardarCambiosAsync(CancellationToken cancellationToken = default);

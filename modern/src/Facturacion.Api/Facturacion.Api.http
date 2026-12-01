@@ -44,3 +44,20 @@ Authorization: Bearer {{Token}}
 GET {{Host}}/api/facturas/reportes
 Authorization: Bearer {{Token}}
 
+### 8. Catálogo del formulario: clientes y productos se solapan
+GET {{Host}}/api/facturas/formulario
+Authorization: Bearer {{Token}}
+
+### 9. Consulta filtrada
+GET {{Host}}/api/facturas?estado=PENDIENTE
+Authorization: Bearer {{Token}}
+
+### 10. Exportación NDJSON por streaming
+GET {{Host}}/api/facturas/exportar.ndjson?estado=PENDIENTE
+Authorization: Bearer {{Token}}
+Accept: application/x-ndjson
+
+### 11. Conteo usado también por PeriodicTimer
+GET {{Host}}/api/facturas/pendientes
+Authorization: Bearer {{Token}}
+

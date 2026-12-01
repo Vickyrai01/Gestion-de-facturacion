@@ -121,6 +121,39 @@ internal sealed class RepositorioFacturasEf(FacturasDbContext db) : IRepositorio
             .ToList();
     }
 
+    public async IAsyncEnumerable<FacturaExportacionDto> ExportarAsync(
+        int? clienteId = null,
+        string? estado = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var query = db.Facturas
+            .AsNoTracking()
+            .Select(f => new FacturaExportacionDto(
+                f.Id,
+                f.Numero,
+                f.ClienteId,
+                f.FechaEmision,
+                f.Estado,
+                f.Subtotal,
+                f.Impuestos,
+                f.Total));
+
+        if (clienteId.HasValue)
+            query = query.Where(f => f.ClienteId == clienteId.Value);
+
+        if (!string.IsNullOrEmpty(estado))
+            query = query.Where(f => f.Estado == estado);
+
+        await foreach (var resumen in query
+            .OrderByDescending(f => f.FechaEmision)
+            .ThenByDescending(f => f.Id)
+            .AsAsyncEnumerable()
+            .WithCancellation(cancellationToken))
+        {
+            yield return resumen;
+        }
+    }
+
     public Task GuardarCambiosAsync(CancellationToken cancellationToken = default) =>
         db.SaveChangesAsync(cancellationToken);
 }

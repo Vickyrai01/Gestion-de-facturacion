@@ -15,8 +15,8 @@ namespace Facturacion.Tests;
 /// Verifican automáticamente las 5 reglas del temario:
 /// 1. Monolito a Modular Monolith (aislamiento entre módulos).
 /// 2. Separación de capas (Domain no conoce EF Core ni ASP.NET Core).
-/// 3. Eliminación de lógica/persistencia en Controllers.
-/// 4. Desacople DTO / Repositorios (los controllers no exponen entidades y los DbContext son internal).
+/// 3. Exposición HTTP mediante Minimal APIs, sin MVC Controllers.
+/// 4. Desacople DTO / Repositorios (los DbContext son internal).
 /// 5. Clean Architecture / DDD (entidades con setters privados, sin modelo anémico).
 /// </summary>
 public sealed class ArquitecturaModularTests
@@ -73,7 +73,7 @@ public sealed class ArquitecturaModularTests
     }
 
     [Fact]
-    public void Controllers_no_inyectan_DbContext_ni_repositorios()
+    public void Modulos_no_exponen_controllers_MVC()
     {
         foreach (var modulo in Modulos)
         {
@@ -81,23 +81,7 @@ public sealed class ArquitecturaModularTests
                 .GetTypes()
                 .Where(t => typeof(ControllerBase).IsAssignableFrom(t) && !t.IsAbstract);
 
-            foreach (var controller in controllers)
-            {
-                foreach (var ctor in controller.GetConstructors())
-                {
-                    foreach (var parametro in ctor.GetParameters())
-                    {
-                        var tipoParametro = parametro.ParameterType;
-                        Assert.False(
-                            typeof(DbContext).IsAssignableFrom(tipoParametro),
-                            $"El controller {controller.Name} no debe inyectar DbContext ({tipoParametro.Name}).");
-                        Assert.DoesNotContain(
-                            "Repositorio",
-                            tipoParametro.Name,
-                            StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-            }
+            Assert.Empty(controllers);
         }
     }
 

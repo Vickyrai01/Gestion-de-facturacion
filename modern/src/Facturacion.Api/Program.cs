@@ -5,8 +5,12 @@ using Facturacion.BuildingBlocks.Infrastructure;
 using Facturacion.BuildingBlocks.Infrastructure.Persistencia;
 using Facturacion.Modules.Clientes;
 using Facturacion.Modules.Facturacion;
+using Facturacion.Modules.Facturacion.Presentation;
 using Facturacion.Modules.Productos;
+using Facturacion.Modules.Productos.Presentation;
 using Facturacion.Modules.Usuarios;
+using Facturacion.Modules.Usuarios.Presentation;
+using Facturacion.Modules.Clientes.Presentation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Serilog;
@@ -22,14 +26,6 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
 // 1. Servicios transversales del kernel compartido
 builder.Services.AddSingleton<IReloj, RelojSistema>();
 builder.Services.AddProblemDetails();
-
-// 2. Descubrimiento de controllers ubicados en la capa Presentation de cada módulo
-builder.Services
-    .AddControllers()
-    .AddApplicationPart(typeof(ClientesModule).Assembly)
-    .AddApplicationPart(typeof(ProductosModule).Assembly)
-    .AddApplicationPart(typeof(FacturacionModule).Assembly)
-    .AddApplicationPart(typeof(UsuariosModule).Assembly);
 
 builder.Services.AddOpenApi();
 
@@ -139,7 +135,10 @@ if (app.Environment.IsDevelopment())
         .AllowAnonymous();
 }
 
-app.MapControllers();
+app.MapClientesEndpoints();
+app.MapProductosEndpoints();
+app.MapFacturasEndpoints();
+app.MapUsuariosEndpoints();
 
 app.Run();
 
